@@ -15,7 +15,7 @@ No npm registry needed. Import the bundle straight from the website (types in `/
 Or install from GitHub (the repo root is this package, `dist/` is committed):
 
 ```sh
-npm install github:franzenzenhofer/franzpay-sdk
+npm install --allow-git=root github:franzenzenhofer/franzpay-sdk
 ```
 
 ## Quickstart
