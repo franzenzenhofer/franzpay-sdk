@@ -5599,7 +5599,7 @@ var GLOBAL = [
   "  --compact           one-line JSON",
   "  -h, --help          help for a command",
   "",
-  "Environment: FRANZPAY_API_BASE (default https://franzpay.franzai.com). Output is JSON on stdout, errors are JSON on stderr.",
+  `Environment: FRANZPAY_API_BASE (default ${DEFAULT_BASE}). Output is JSON on stdout, errors are JSON on stderr.`,
   "Exit codes: 0 ok, 1 API or network error, 2 wrong usage. FES is play money, not real money."
 ];
 var resourceName = (op) => op.id.split(".").slice(0, -1).join(" ");
