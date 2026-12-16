@@ -1,0 +1,40 @@
+{
+  "name": "franzpay",
+  "version": "0.1.0",
+  "description": "TypeScript SDK for FranzPay: Stripe-shaped PLAY MONEY payments in FES (no real money). Typed, zero dependencies, runs on Node 20+, Bun, Cloudflare Workers and browsers.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "payments",
+    "play-money",
+    "stripe",
+    "fes",
+    "sdk",
+    "franzpay"
+  ],
+  "homepage": "https://franzpay.franzai.com/docs",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/franzenzenhofer/franzpay-sdk.git"
+  }
+}
