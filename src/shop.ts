@@ -29,12 +29,14 @@ export interface ShopSession {
   readonly url: string | null;
   readonly status: string;
   readonly payment_status: string;
+  /** What the buyer pays, in cents: compare it with your own order before you deliver. */
+  readonly amount_total: number;
   readonly client_reference_id: string | null;
   readonly metadata: Readonly<Record<string, string>>;
 }
 
 export interface Shop {
-  /** Creates every product with its price once (safe to call again) and returns name -> price id. */
+  /** Creates the products that do not exist yet (same name and price = exists) and returns name -> price id. */
   setup(): Promise<ReadonlyMap<string, string>>;
   /** A hosted checkout session for one product of the shop. Send the buyer to `session.url`. */
   checkout(productName: string, options?: CheckoutOptions): Promise<ShopSession>;
@@ -42,6 +44,8 @@ export interface Shop {
 
 interface CreatedProduct {
   readonly id: string;
+  readonly name: string;
+  readonly unit_amount: number | null;
   readonly default_price: string | { readonly id: string } | null;
 }
 
@@ -52,15 +56,30 @@ const priceIdOf = (product: CreatedProduct): string => {
   return id;
 };
 
+interface ProductPage {
+  readonly data: readonly CreatedProduct[];
+  readonly has_more: boolean;
+}
+
+/** Every product on sale, so a restarted shop finds what it created before. */
+const activeProducts = async (client: FranzPayClient, after?: string): Promise<readonly CreatedProduct[]> => {
+  const page = await client.request<ProductPage>("GET", "/v1/products",
+    { active: true, limit: 100, ...(after === undefined ? {} : { starting_after: after }) });
+  const last = page.data.at(-1);
+  return page.has_more && last !== undefined ? [...page.data, ...(await activeProducts(client, last.id))] : page.data;
+};
+
 /** The voucher-shop recipe in one call: products with prices, then one checkout session per order. */
 export const createShop = (config: ShopConfig): Shop => {
-  const prices = new Map<string, string>();
   const { client } = config;
+  let ready: Promise<ReadonlyMap<string, string>> | undefined;
 
-  const setup = async (): Promise<ReadonlyMap<string, string>> => {
+  const createMissing = async (): Promise<ReadonlyMap<string, string>> => {
+    const prices = new Map<string, string>();
+    const existing = await activeProducts(client);
     for (const product of config.products) {
-      if (prices.has(product.name)) continue;
-      const created = await client.request<CreatedProduct>("POST", "/v1/products", {
+      const known = existing.find((p) => p.name === product.name && p.unit_amount === product.price);
+      const created = known ?? await client.request<CreatedProduct>("POST", "/v1/products", {
         name: product.name,
         ...(product.description === undefined ? {} : { description: product.description }),
         default_price_data: { currency: "fes", unit_amount: product.price },
@@ -68,6 +87,15 @@ export const createShop = (config: ShopConfig): Shop => {
       prices.set(product.name, priceIdOf(created));
     }
     return prices;
+  };
+
+  /** One run for all callers; a failed run is forgotten so the next call tries again. */
+  const setup = (): Promise<ReadonlyMap<string, string>> => {
+    ready ??= createMissing().catch((error: unknown) => {
+      ready = undefined;
+      throw error;
+    });
+    return ready;
   };
 
   const checkout = async (productName: string, options: CheckoutOptions = {}): Promise<ShopSession> => {

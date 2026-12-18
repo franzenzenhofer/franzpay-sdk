@@ -46,8 +46,9 @@ var OPS = [
   { id: "refunds.retrieve", method: "GET", path: "/v1/refunds/{id}", auth: "sk", namespace: ["refunds"], verb: "retrieve", pathParams: ["id"], hasParams: true, paginated: false },
   { id: "refunds.list", method: "GET", path: "/v1/refunds", auth: "sk", namespace: ["refunds"], verb: "list", pathParams: [], hasParams: true, paginated: true },
   { id: "accounts.create", method: "POST", path: "/v1/accounts", auth: "none", namespace: ["accounts"], verb: "create", pathParams: [], hasParams: true, paginated: false },
-  { id: "account.retrieve", method: "GET", path: "/v1/account", auth: "pk", namespace: ["account"], verb: "retrieve", pathParams: [], hasParams: false, paginated: false },
+  { id: "account.retrieve", method: "GET", path: "/v1/account", auth: "sk", namespace: ["account"], verb: "retrieve", pathParams: [], hasParams: false, paginated: false },
   { id: "balance.retrieve", method: "GET", path: "/v1/balance", auth: "sk", namespace: ["balance"], verb: "retrieve", pathParams: [], hasParams: false, paginated: false },
+  { id: "balance.summary", method: "GET", path: "/v1/balance/summary", auth: "sk", namespace: ["balance"], verb: "summary", pathParams: [], hasParams: false, paginated: false },
   { id: "balance_transactions.list", method: "GET", path: "/v1/balance_transactions", auth: "sk", namespace: ["balanceTransactions"], verb: "list", pathParams: [], hasParams: true, paginated: true },
   { id: "balance_transactions.retrieve", method: "GET", path: "/v1/balance_transactions/{id}", auth: "sk", namespace: ["balanceTransactions"], verb: "retrieve", pathParams: ["id"], hasParams: false, paginated: false },
   { id: "events.list", method: "GET", path: "/v1/events", auth: "sk", namespace: ["events"], verb: "list", pathParams: [], hasParams: true, paginated: true },
@@ -61,7 +62,9 @@ var OPS = [
   { id: "webhook_deliveries.list", method: "GET", path: "/v1/webhook_deliveries", auth: "sk", namespace: ["webhookDeliveries"], verb: "list", pathParams: [], hasParams: true, paginated: true },
   { id: "webhook_bins.create", method: "POST", path: "/v1/webhook_bins", auth: "sk", namespace: ["webhookBins"], verb: "create", pathParams: [], hasParams: false, paginated: false },
   { id: "webhook_bins.retrieve", method: "GET", path: "/v1/webhook_bins/{id}", auth: "sk", namespace: ["webhookBins"], verb: "retrieve", pathParams: ["id"], hasParams: false, paginated: false },
-  { id: "room.retrieve", method: "GET", path: "/v1/room", auth: "none", namespace: ["room"], verb: "retrieve", pathParams: [], hasParams: false, paginated: false }
+  { id: "room.retrieve", method: "GET", path: "/v1/room", auth: "none", namespace: ["room"], verb: "retrieve", pathParams: [], hasParams: false, paginated: false },
+  { id: "wallet.receive_link", method: "POST", path: "/v1/receive_link", auth: "sk", namespace: ["wallet"], verb: "receive_link", pathParams: [], hasParams: false, paginated: false },
+  { id: "wallet_links.create", method: "POST", path: "/v1/wallet_links", auth: "sk", namespace: ["walletLinks"], verb: "create", pathParams: [], hasParams: false, paginated: false }
 ];
 
 // packages/franzpay/src/errors.ts
@@ -473,13 +476,24 @@ var priceIdOf = (product) => {
   if (id === void 0) throw new FranzPayError({ message: `Product ${product.id} has no default price.`, status: 0, code: "shop_setup_failed" });
   return id;
 };
+var activeProducts = async (client, after) => {
+  const page = await client.request(
+    "GET",
+    "/v1/products",
+    { active: true, limit: 100, ...after === void 0 ? {} : { starting_after: after } }
+  );
+  const last = page.data.at(-1);
+  return page.has_more && last !== void 0 ? [...page.data, ...await activeProducts(client, last.id)] : page.data;
+};
 var createShop = (config) => {
-  const prices = /* @__PURE__ */ new Map();
   const { client } = config;
-  const setup = async () => {
+  let ready;
+  const createMissing = async () => {
+    const prices = /* @__PURE__ */ new Map();
+    const existing = await activeProducts(client);
     for (const product of config.products) {
-      if (prices.has(product.name)) continue;
-      const created = await client.request("POST", "/v1/products", {
+      const known = existing.find((p) => p.name === product.name && p.unit_amount === product.price);
+      const created = known ?? await client.request("POST", "/v1/products", {
         name: product.name,
         ...product.description === void 0 ? {} : { description: product.description },
         default_price_data: { currency: "fes", unit_amount: product.price }
@@ -487,6 +501,13 @@ var createShop = (config) => {
       prices.set(product.name, priceIdOf(created));
     }
     return prices;
+  };
+  const setup = () => {
+    ready ??= createMissing().catch((error) => {
+      ready = void 0;
+      throw error;
+    });
+    return ready;
   };
   const checkout = async (productName, options = {}) => {
     const known = await setup();
@@ -517,16 +538,20 @@ var DEFAULT_TIMEOUT_MS = 3e4;
 var DEFAULT_INTERVAL_MS = 750;
 var PAGE_SIZE = 100;
 var sleep2 = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-var newestEventId = async (client) => {
-  const page = await client.request("GET", "/v1/events", { limit: 1 });
-  return page.data[0]?.id;
-};
+var eventPage = (client, type, after) => client.request("GET", "/v1/events", { type, limit: PAGE_SIZE, ...after === void 0 ? {} : { after } });
 var waitForEvent = async (client, options) => {
   const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  let cursor = options.after ?? await newestEventId(client);
+  const { type, match } = options;
+  let cursor = options.after;
+  if (cursor === void 0) {
+    const earlier = await eventPage(client, type, void 0);
+    const found = match === void 0 ? void 0 : earlier.data.find(match);
+    if (found !== void 0) return found;
+    cursor = earlier.data[0]?.id;
+  }
   for (; ; ) {
-    const page = await client.request("GET", "/v1/events", { limit: PAGE_SIZE, ...cursor === void 0 ? {} : { after: cursor } });
-    const found = page.data.find((event) => event.type === options.type && (options.match?.(event) ?? true));
+    const page = await eventPage(client, type, cursor);
+    const found = page.data.find((event) => match?.(event) ?? true);
     if (found !== void 0) return found;
     cursor = page.data.at(-1)?.id ?? cursor;
     if (Date.now() >= deadline) break;

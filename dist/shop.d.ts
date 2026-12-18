@@ -24,11 +24,13 @@ export interface ShopSession {
     readonly url: string | null;
     readonly status: string;
     readonly payment_status: string;
+    /** What the buyer pays, in cents: compare it with your own order before you deliver. */
+    readonly amount_total: number;
     readonly client_reference_id: string | null;
     readonly metadata: Readonly<Record<string, string>>;
 }
 export interface Shop {
-    /** Creates every product with its price once (safe to call again) and returns name -> price id. */
+    /** Creates the products that do not exist yet (same name and price = exists) and returns name -> price id. */
     setup(): Promise<ReadonlyMap<string, string>>;
     /** A hosted checkout session for one product of the shop. Send the buyer to `session.url`. */
     checkout(productName: string, options?: CheckoutOptions): Promise<ShopSession>;

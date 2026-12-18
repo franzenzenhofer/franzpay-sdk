@@ -16,11 +16,27 @@ const shop = createShop({
 const session = await shop.checkout("Voucher 25", { reference: "ORDER-1", metadata: { motif: "stars" } });
 console.log(`send the buyer to ${session.url}`);
 
-// Wait for the payment without a webhook server (scripts, tests, agents) ...
-const paid = await waitForEvent(fp, { type: "checkout.session.completed", timeoutMs: 120_000 });
-console.log(`paid: ${paid.id}`);
+// Your own orders: what was ordered and what it costs. A real shop keeps them in its database.
+const orders = new Map([["ORDER-1", { amount: fes("25,00"), delivered: false }]]);
+
+/** Delivers an order once, and only when FranzPay confirms that exactly this order was paid in full. */
+const fulfilOnce = async (sessionId: string): Promise<void> => {
+  const proof = await fp.checkout.sessions.retrieve(sessionId);
+  const order = orders.get(proof.client_reference_id ?? "");
+  if (order === undefined || proof.payment_status !== "paid" || proof.amount_total !== order.amount) {
+    console.error(`session ${sessionId} does not fit an order: look at it by hand`);
+    return;
+  }
+  if (order.delivered) return;
+  order.delivered = true;
+  console.log(`deliver ${proof.client_reference_id}`);
+};
+
+// Wait for THIS payment without a webhook server (scripts, tests, agents) ...
+await waitForEvent(fp, { type: "checkout.session.completed", timeoutMs: 120_000, match: (event) => event.data.object["id"] === session.id });
+await fulfilOnce(session.id);
 
 // ... or receive it in your server. Mount on any Hono app: app.post("/webhook", webhook)
-export const webhook = honoWebhook("whsec_from_your_endpoint", (event) => {
-  if (event.type === "checkout.session.completed") console.log("fulfil order", event.data.object["client_reference_id"]);
+export const webhook = honoWebhook(process.env["FRANZPAY_WEBHOOK_SECRET"] ?? "", async (event) => {
+  if (event.type === "checkout.session.completed") await fulfilOnce(String(event.data.object["id"]));
 });
